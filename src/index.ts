@@ -3,6 +3,7 @@ import { bodyLimit } from 'hono/body-limit';
 import { cors } from 'hono/cors';
 import { uuidV4 } from './common.ts';
 import { type AnalyticsEvent, parseEvent } from './parse-event.ts';
+import { saveMonthlyTotals, unlinkInactiveInstalls } from './retention.ts';
 
 const MAX_BODY_BYTES = 4 * 1024;
 
@@ -54,6 +55,12 @@ app.notFound((c) => c.body(null, 404));
 
 export default {
 	fetch: app.fetch,
+	async scheduled(controller, env) {
+		const now = new Date(controller.scheduledTime);
+		// In this order: unlinked events can no longer be counted per install.
+		await saveMonthlyTotals(env.DB, now);
+		await unlinkInactiveInstalls(env.DB, now);
+	},
 } satisfies ExportedHandler<Env>;
 
 /** Cloudflare also uses `XX` for unknown and `T1` for Tor, which aren't countries. */
