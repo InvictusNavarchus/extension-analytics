@@ -92,7 +92,8 @@ One event per request, `Content-Type: application/json`, body up to 4 KB:
 - **Unknown fields are dropped, not rejected**, both at the top level and in `props`. A field
   sent by mistake never reaches the database, and the rest of the event still counts.
 - `props` values may arrive as strings (`"12"`, `"true"`), because WXT's analytics module only
-  allows strings. Schemas convert them to the right type before saving.
+  allows strings. Schemas convert them to the right type before saving. No prop is a number or
+  boolean yet, so the first one that is must add the conversion and a test for it.
 - The Worker adds `received_at` and `country` (`request.cf.country`). Client clocks aren't trusted.
 
 Responses: `204` saved, `400` invalid, `413` too large, `429` rate-limited, `503` database
@@ -101,8 +102,9 @@ unavailable. Clients ignore all of them: no retries and no queue, a lost event i
 ### `DELETE /v1/installs/<install_id>`
 
 Deletes every event with that install ID, in every app. Returns `204` when done, including when
-nothing matched, and `503` if the delete failed. **It must never report success on failure:** the
-client forgets its ID on `204`, after which nobody can request the deletion again.
+nothing matched, `400` if the ID isn't a UUID v4, `429` when rate-limited, and `503` if the delete
+failed. **It must never report success on failure:** the client forgets its ID on `204`, after which
+nobody can request the deletion again.
 
 Knowing the random ID is the authorization. The API never returns stored data.
 
@@ -111,7 +113,8 @@ Knowing the random ID is the authorization. The API never returns stored data.
 - CORS allows any origin (`*`): Firefox origins are random per install, so there is no list to
   allow, and nothing can be read back. JSON bodies and `DELETE` both trigger a preflight.
   Extensions therefore need no host permission for this domain.
-- Rate-limited with Cloudflare's binding, keyed by IP. The IP is used only for that call.
+- Rate-limited with Cloudflare's binding, keyed by IP: 60 requests a minute to start. Cloudflare counts
+  per location, so the limit is approximate. The IP is used only for that call.
 
 ## 4. Database (D1)
 
@@ -162,6 +165,9 @@ touching any client. Keep useful queries as `.sql` files in `queries/`.
 Free-plan budget: 100,000 rows written a day, and each index adds a written row, so roughly
 33,000 events a day. Worker requests are also capped at 100,000 a day **across the whole
 Cloudflare account**, so a flood here could affect my other free Workers.
+
+A free database also stops at 500 MB, very roughly a million events. Keeping events permanently (§6)
+will eventually need the paid plan or a cleanup rule.
 
 ## 5. Events
 
@@ -218,7 +224,9 @@ be reworded without making the name wrong.
   event from that install, a daily job unlinks its events: `install_id` and `installed_on` become
   `NULL`, and `download_id` is removed from `props`.
 - **Turning usage data off** only stops new events. The old ones are unlinked by the same rule.
-- **"Delete my data"** deletes them immediately (§3).
+- **"Delete my data"** deletes them from the database immediately (§3). D1's Time Travel can still restore
+  an earlier state for 7 days on the free plan (30 on the paid one), and can't be turned off per row. The
+  privacy page must say so. After restoring a backup, deletions made since then have to be repeated.
 
 Why unlink: uninstalling erases the extension's copy of the ID, so that person can no longer ask
 for deletion. `installed_on` goes too, because with country and system it can single someone out.
@@ -228,7 +236,8 @@ totals to `monthly_totals`: `active_installs` for every app, plus `first_downloa
 whose first download with a transcript was that month) for `udemy-transcript`.
 
 The job must be safe to run twice and must work in batches, because updates count toward the
-daily write limit.
+daily write limit. Totals are saved before unlinking and never recalculated, because unlinking and
+deletions would lower them.
 
 ## 7. Pages
 
@@ -237,8 +246,9 @@ on the pages themselves.
 
 - `/`: what this is, who runs it, which extensions use it, and the rules above in plain words.
 - `/privacy/udemy-transcript`: every field collected and why, who can see it, retention, how to
-  turn it off and delete data, contact, date of last change. It must include the statement that the
-  use of data complies with the Chrome Web Store's Limited Use requirements (§11).
+  turn it off and delete data, how long backups keep deleted data (§6), contact, date of last change.
+  It must include the statement that the use of data complies with the Chrome Web Store's Limited Use
+  requirements (§11).
 
 Both must be live before an extension that links to them is released.
 
@@ -249,10 +259,14 @@ Both must be live before an extension that links to them is released.
 - Runtime dependencies: Hono (routes, CORS, body limit, errors) and Zod (validation). Nothing else.
 - Plain SQL with `.sql` migrations. No ORM: there are only a few queries, and analysis is SQL anyway.
 - Cron Trigger for the retention job, rate-limiting binding, static assets.
-- Vitest with Cloudflare's plugin, running the real queries against a local D1. Use the Vitest
-  version `cf init` sets up; the newest one may not be supported yet.
+- Plain Vite, not the Vite+ toolchain `cf init` sets up: Vite+ brings its own linter and formatter,
+  and Biome is what my other projects use.
+- Vitest with `@cloudflare/vitest-plugin`, running the real queries against a local D1. It replaces
+  the deprecated `@cloudflare/vitest-pool-workers`, and supports Vitest 5.
 - **Invocation logs off** (`invocationLogs: false`). They are on by default and record request
   details, including the URL, which contains the install ID on `DELETE`. Never log request bodies.
+- **Traces off, explicitly.** They are off by default today, but Cloudflare plans to turn them on
+  together with logs, and they could record the same URL.
 
 ```
 extension-analytics/
@@ -309,14 +323,13 @@ Consent text for udemy-transcript-downloader:
 
 ## 10. Building the Worker
 
-1. Read the current docs for `cf`, Hono 5 and Cloudflare's Vitest plugin. The choices in §8 were
-   checked on 2026-12-22, but no code has been tried.
+1. Read the current docs for `cf`, Hono 5 and Cloudflare's Vitest plugin. Done on 2026-12-22, along
+   with a trial project; §8 includes what it changed.
 2. Scaffold the project, with invocation logs off from the start.
 3. Migrations, then `POST /v1/events`, then `DELETE /v1/installs/<id>`, then the retention job, then
    the pages.
 4. Tests must cover at least: each valid event; unknown app, event and value; unlisted fields never
-   stored; string props converted; country stored only with `share_country`; oversized body;
-   preflight for both routes; delete removes only that install; a failed delete returns `503`;
+   stored; country stored only with `share_country`; oversized body; preflight for both routes; delete removes only that install; a failed delete returns `503`;
    unlinking at 12 months and not before; running the job twice.
 5. Run everything locally. **Ask the owner before** creating the D1 database, deploying, adding the
    domain, or creating a GitHub repository. The owner logs in to Cloudflare.
