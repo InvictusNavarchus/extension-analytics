@@ -3,7 +3,7 @@
 Status: agreed 2026-12-22, not implemented. Replaces the 2026-11-24 draft (then named
 `ext-telemetry`); §12 lists what changed and why.
 
-Opt-in usage reports shared by my browser extensions. Each extension sends events to one
+Opt-in usage data from my browser extensions. Each extension sends events to one
 Cloudflare Worker, which stores them in D1. The same Worker serves the privacy pages.
 
 Two pieces of work are built against this document, in separate sessions:
@@ -28,7 +28,8 @@ Non-goals: marketing attribution, a dashboard (SQL is enough for now), public st
 ## 2. Data rules
 
 1. **Consent first.** Nothing is sent, and no install ID is created, before the user clicks
-   **Send reports**. Declining, or closing the question unanswered, is never reported.
+   **Allow**. Declining, closing the question unanswered, and turning usage data off later are
+   never reported.
 2. **No content from the sites an extension works on**: no URLs, titles, site IDs or text.
    For Udemy: no course or lecture names or IDs, nothing from the account.
 3. **No free text.** Values come from fixed lists or ranges. No raw errors or stack traces.
@@ -176,9 +177,13 @@ as Zod schemas.
 
 | Event | When | Props |
 | --- | --- | --- |
-| `reports_enabled` | once, when the user clicks Send reports | none |
+| `consent_given` | each time the user allows usage data, including turning it back on | none |
 
 It is the baseline: without it, someone who agrees but never opens the extension is invisible.
+Count distinct installs, not events. It means "agreed at some point", not "currently on": an install
+that goes quiet may have turned usage data off, uninstalled, or stopped using the extension, and the
+data can't tell which. The event is named after what happened, not after the button, so the button can
+be reworded without making the name wrong.
 
 ### `udemy-transcript`
 
@@ -212,7 +217,7 @@ It is the baseline: without it, someone who agrees but never opens the extension
 - **They stay linked to an install for as long as it is active.** After 12 months without any
   event from that install, a daily job unlinks its events: `install_id` and `installed_on` become
   `NULL`, and `download_id` is removed from `props`.
-- **Turning reports off** only stops new events. The old ones are unlinked by the same rule.
+- **Turning usage data off** only stops new events. The old ones are unlinked by the same rule.
 - **"Delete my data"** deletes them immediately (§3).
 
 Why unlink: uninstalling erases the extension's copy of the ID, so that person can no longer ask
@@ -273,28 +278,34 @@ extension-analytics/
   - It creates **and stores** a user ID when the background starts, even while analytics is off.
     Override its `userId` storage so that no ID is saved before the user agrees.
   - `autoTrack()` sends element text and links. Don't use it.
-- **Consent** is one question with two equal buttons, **Send reports** and **No thanks**, on a page in its
-  own tab. Not "Share": in a tool that downloads course content, that reads as sharing the content.
+- **Consent** is one question with two equal buttons, **Allow** and **No thanks**, on a page in its own tab.
+  Not "Share", which can be read as sharing course content, and not "Send reports", which sounds like
+  a one-time bug report and undersells what is sent.
   New users see it on the welcome page; after an update, the page opens once for users who haven't
   answered. Not in the popup: it is easy to miss.
 - **Firefox 140+ (Android 142+)**: declare `required: ["none"]`,
-  `optional: ["technicalAndInteraction", "locationInfo"]`. Send reports calls `permissions.request()` for
+  `optional: ["technicalAndInteraction", "locationInfo"]`. Allow calls `permissions.request()` for
   both, directly from the click. Users can change either later in `about:addons`, so check
   `permissions.getAll()` before each send: without `technicalAndInteraction` send nothing, without
   `locationInfo` send `share_country: false`.
 - **Older Firefox** (no `data_collection` key in `permissions.getAll()`): analytics stays off.
-- **Controls**: a "Send usage reports" switch, and a separate "Delete my data" button that also
-  works while reports are off. Deleting turns reports off, calls `DELETE`, and forgets the ID only on
-  `204`. Turning reports on again later creates a new ID.
+- **Controls**: a "Send usage data" switch, and a separate "Delete my data" button that also
+  works while it is off. Deleting turns usage data off, calls `DELETE`, and forgets the ID only on
+  `204`. Allowing it again after deleting creates a new ID;
+  turning it off and on without deleting keeps the same one.
 - `install_type` comes from `management.getSelf()`, which needs no permission. `development` covers
   both GitHub users who load the unpacked ZIP and my own testing.
 - Development builds send nothing. A failed or slow request must never affect the extension.
 
 Consent text for udemy-transcript-downloader:
 
-> Help improve this extension? If you agree, it sends the developer usage and error reports with a
-> random ID, your country, browser, system and language. It never sends course names or your Udemy
-> account. You can turn this off or delete your data anytime.
+> **Allow usage data?**
+>
+> To help improve this extension, it can send the developer data about how you use it and any errors,
+> with a random ID, your country, browser, system and language. It never sends course names or your
+> Udemy account. You can turn this off or delete your data anytime.
+>
+> **[Allow]** **[No thanks]**
 
 ## 10. Building the Worker
 
@@ -324,7 +335,7 @@ Read in full text on 2026-12-22. Not legal advice.
   maintaining, securing, or measuring the performance and reliability". Reliability events fit
   clearly. Country and feature use are more open to a reviewer's judgment.
 - Humans may not read user data unless the user explicitly consents to that specific data, or it is
-  aggregated and anonymized for internal use. Hence rule 7 in §2, and "sends the developer" in the
+  aggregated and anonymized for internal use. Hence rule 7 in §2, and "send the developer" in the
   consent text.
 - Web browsing activity may not be collected for analytics. Keep `page_state` coarse: never which
   site or page the user was on.
