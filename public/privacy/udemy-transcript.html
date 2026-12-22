@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8">
+		<meta name="viewport" content="width=device-width, initial-scale=1">
+		<title>Privacy policy: Udemy Transcript Downloader</title>
+		<meta name="description" content="What usage data Udemy Transcript Downloader collects, why, and how to delete it.">
+		<link rel="stylesheet" href="/style.css">
+	</head>
+	<body>
+		<main>
+			<h1>Privacy policy: Udemy Transcript Downloader</h1>
+			<p class="muted">Last changed: 22 December 2026</p>
+			<p>
+				Udemy Transcript Downloader is made by Navarchus. It can send data about how you use it, but only if you click
+				<strong>Allow</strong> when it asks. If you don't, nothing is sent and no ID is created.
+			</p>
+			<p>
+				It never sends course or lecture names, transcripts, page addresses, or anything from your Udemy account.
+				Transcripts you download stay in your browser and in the files you save.
+			</p>
+
+			<h2>What is sent if you allow it</h2>
+			<p>With every event:</p>
+			<table>
+				<thead>
+					<tr><th scope="col">Data</th><th scope="col">Why</th></tr>
+				</thead>
+				<tbody>
+					<tr>
+						<td>A random ID for this installation <code>install_id</code></td>
+						<td>To count people rather than clicks, and to find your data when you delete it</td>
+					</tr>
+					<tr>
+						<td>Country <code>share_country</code></td>
+						<td>
+							To decide which languages to support. Cloudflare works it out from your IP address. In Firefox you can turn
+							off location separately; then no country is stored
+						</td>
+					</tr>
+					<tr>
+						<td>Extension and version <code>app</code> <code>app_version</code></td>
+						<td>To see which version has a problem</td>
+					</tr>
+					<tr>
+						<td>Date of installation <code>installed_on</code></td>
+						<td>To see whether people keep using the extension</td>
+					</tr>
+					<tr>
+						<td>How it was installed, such as from a store or by hand <code>install_type</code></td>
+						<td>To tell store users from test copies</td>
+					</tr>
+					<tr>
+						<td>Browser, its major version and operating system <code>browser</code> <code>browser_version</code> <code>os</code></td>
+						<td>To find problems that happen only on some systems</td>
+					</tr>
+					<tr>
+						<td>Browser language <code>ui_language</code></td>
+						<td>To decide which languages to support</td>
+					</tr>
+				</tbody>
+			</table>
+			<p>The time each event arrives is stored too. These are the events, with their own details:</p>
+			<table>
+				<thead>
+					<tr><th scope="col">Event</th><th scope="col">Details</th><th scope="col">Why</th></tr>
+				</thead>
+				<tbody>
+					<tr>
+						<td>You allowed usage data <code>consent_given</code></td>
+						<td>None</td>
+						<td>To know how many people could send data</td>
+					</tr>
+					<tr>
+						<td>You opened the popup <code>popup_opened</code></td>
+						<td>
+							Whether the page was a course, was not one, or needed a reload. Never which page <code>page_state</code>
+						</td>
+						<td>To see whether it is clear where the extension works</td>
+					</tr>
+					<tr>
+						<td>A download started <code>download_started</code></td>
+						<td>
+							A random ID for the download <code>download_id</code> Caption language <code>language</code> Number of
+							lectures, as a range <code>lectures</code>
+						</td>
+						<td>To see how many downloads are never finished</td>
+					</tr>
+					<tr>
+						<td>A download ended <code>download_finished</code></td>
+						<td>
+							The same download ID and language. Whether it worked <code>result</code> Kind of error, from a fixed list
+							<code>error_kind</code> Share of lectures that failed or had no transcript, as a range
+							<code>failed_share</code> <code>no_transcript_share</code> How long it took, as a range
+							<code>duration</code>
+						</td>
+						<td>To notice when downloads break, and why</td>
+					</tr>
+					<tr>
+						<td>You used a button <code>feature_used</code></td>
+						<td>
+							Which one: pause, resume, retry, save ZIP, delete course or help <code>feature</code>
+						</td>
+						<td>To decide what to improve or remove</td>
+					</tr>
+				</tbody>
+			</table>
+			<p>Nothing is sent from private browsing windows.</p>
+
+			<h2>Your IP address</h2>
+			<p>
+				Your browser has to reveal its IP address to connect. It is used to limit how many requests one address can make
+				and to work out the country, and it is not stored with your data or written to this service's logs. Those logs
+				record technical errors only.
+			</p>
+
+			<h2>Who can see the data</h2>
+			<p>
+				Only Navarchus, who looks at totals and not at one person's history. The data is stored with Cloudflare, which
+				runs the servers and processes it under
+				<a href="https://www.cloudflare.com/privacypolicy/">its privacy policy</a>. It is not sold, not shared with anyone
+				else, and not used for advertising.
+			</p>
+
+			<h2>How long it is kept</h2>
+			<ul>
+				<li>
+					After 12 months without any event from your installation, the installation ID, installation date and download
+					IDs are removed from its events. This happens in a daily job.
+				</li>
+				<li>The remaining events, which are no longer linked to an installation, are kept permanently.</li>
+				<li>Monthly totals, such as the number of active installations, are kept permanently.</li>
+			</ul>
+
+			<h2>Turning it off and deleting your data</h2>
+			<ul>
+				<li>
+					<strong>Turn it off:</strong> use the "Send usage data" switch in the extension. In Firefox you can also do it in
+					<code>about:addons</code>. Data already sent is kept as described above.
+				</li>
+				<li>
+					<strong>Delete it:</strong> use the "Delete my data" button in the extension. It deletes every event with your
+					installation ID immediately and turns usage data off. Database backups can still contain deleted data for up to
+					30 days.
+				</li>
+				<li>
+					<strong>Before you uninstall:</strong> delete your data first if you want it gone. Uninstalling removes your copy
+					of the ID, and without it nobody can tell which events were yours.
+				</li>
+			</ul>
+
+			<h2>Chrome Web Store</h2>
+			<p>
+				The use of information received from Google APIs will adhere to the
+				<a href="https://developer.chrome.com/docs/webstore/program-policies/policies">Chrome Web Store User Data Policy</a>,
+				including the Limited Use requirements.
+			</p>
+
+			<h2>Contact</h2>
+			<p>
+				Navarchus, <a href="mailto:contact@navarchus.dev">contact@navarchus.dev</a>. If this policy changes, the date at
+				the top changes with it.
+			</p>
+			<p><a href="/">About this service</a></p>
+		</main>
+	</body>
+</html>

@@ -1,7 +1,6 @@
 # Extension Analytics: design
 
-Status: agreed 2026-12-22. The Worker is built except for the pages (§7), and not deployed; the
-client isn't started. Replaces the 2026-11-24 draft (then named
+Status: agreed 2026-12-22. The Worker is built but not deployed; the client isn't started. Replaces the 2026-11-24 draft (then named
 `ext-telemetry`); §12 lists what changed and why.
 
 Opt-in usage data from my browser extensions. Each extension sends events to one
