@@ -7,7 +7,6 @@
 		"dev": "cf dev",
 		"build": "cf build",
 		"deploy": "cf deploy --prebuilt",
-		"deploy:preview": "cf previews deploy --prebuilt",
 		"typecheck": "cf workers types && tsc --noEmit",
 		"test": "vitest run",
 		"test:watch": "vitest",
