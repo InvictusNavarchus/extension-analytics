@@ -1,352 +1,369 @@
-# ext-telemetry: design
+# Extension Analytics: design
 
-Status: draft, 2026-11-24. Nothing is implemented yet.
+Status: agreed 2026-12-22, not implemented. Replaces the 2026-11-24 draft (then named
+`ext-telemetry`); §12 lists what changed and why.
 
-Privacy-respecting usage analytics shared by my browser extensions. A small client
-library sends anonymous events to a Cloudflare Worker, which stores them in D1.
+Opt-in usage reports shared by my browser extensions. Each extension sends events to one
+Cloudflare Worker, which stores them in D1. The same Worker serves the privacy pages.
+
+Two pieces of work are built against this document, in separate sessions:
+
+- **The Worker**: this repository (§3 to §8, build steps in §10).
+- **The first client**: `../udemy-transcript-downloader` (§9).
+
+§3 to §5 are the contract between them. Change it here first, then in the code.
 
 ## 1. Goals
 
-- Know whether people **actually use** an extension. Store "active user" numbers
-  count installed copies, not use: a long-broken extension of mine still showed
-  hundreds of active users.
+- Know whether people **actually use** an extension. Store user counts mostly show installed
+  copies: a long-broken extension of mine still showed hundreds of active users.
+- See **where people get stuck**: installed but never used, popup opened on the wrong page,
+  download started but not finished.
 - Know **which features** are used, to decide what to keep, fix or remove.
-- Notice when an extension **breaks** (e.g. a site changes its API) before users
-  report it.
-- Reuse one library and one backend across all my WXT extensions
-  (cookie-swapper, gemini-history-manager, timestamp-injector,
-  udemy-transcript-downloader).
+- Notice when an extension **breaks** (e.g. a site changes its API) before users report it.
+- Add an extension without a database change.
 
-Non-goals: per-user histories, retention cohorts, marketing attribution,
-demographics.
+Non-goals: marketing attribution, a dashboard (SQL is enough for now), public statistics.
 
 ## 2. Data rules
 
-Every field must pass all of these:
+1. **Consent first.** Nothing is sent, and no install ID is created, before the user clicks
+   Share. Declining is never reported.
+2. **No content from the sites an extension works on**: no URLs, titles, site IDs or text.
+   For Udemy: no course or lecture names or IDs, nothing from the account.
+3. **No free text.** Values come from fixed lists or ranges. No raw errors or stack traces.
+4. **IP addresses and the `Origin` header are never stored or logged.** Trap: in Firefox the
+   origin is `moz-extension://<uuid>`, random per installation, so it works as an install ID.
+5. **Nothing from private browsing.** Mozilla's policy forbids storing it (§11).
+6. **Every field answers a question** that could change what I build.
+7. **Read data in aggregate.** Chrome's policy restricts humans reading user data that isn't
+   aggregated and anonymized (§11). The install ID is for counting and linking in queries, not
+   for browsing one person's history.
 
-1. **No identifiers.** No user, install or session ID. No IP address stored or
-   logged. No content from the sites the extension works on (URLs, titles, IDs,
-   text).
-2. **Low cardinality.** Values come from a fixed set or are bucketed. No free
-   text, no raw error messages or stack traces.
-3. **Tied to a decision.** Each event or property answers a question that could
-   change what I build. If none comes to mind, don't collect it.
-4. **Consent first.** Nothing is sent unless the user has allowed it (see §7).
-   Declining is never reported either.
+## 3. API
 
-## 3. Architecture
+Base URL: `https://extension-analytics.navarchus.dev`. Installed extensions keep calling it,
+so the host and the `/v1` format are permanent once a client is released. An incompatible
+format gets `/v2`, and `/v1` keeps working.
 
-```
-extension page / content script
-        │  track('event', props)          (runtime message)
-        ▼
-extension background
-        │  consent check, common fields,
-        │  daily `active` dedupe, dev no-op
-        │  fetch POST (keepalive, fire-and-forget)
-        ▼
-Cloudflare Worker  POST /e
-        │  validate envelope, set ts, drop IP
-        ▼
-D1  `events` table
-```
+### `POST /v1/events`
 
-- All network traffic leaves from the background, never from content scripts:
-  a content script's request can be caught by the host page's CORS and CSP
-  rules, and the background is the single place for consent and dedupe.
-- No queue, no retries. A lost event is acceptable; a persistent local queue is
-  complexity this doesn't need.
-
-## 4. Data model (D1)
-
-One database, one table. Extensions are told apart by the `app` column.
-
-```sql
-CREATE TABLE events (
-  id            INTEGER PRIMARY KEY,
-  ts            INTEGER NOT NULL,  -- unix ms, set by the Worker on receipt
-  app           TEXT    NOT NULL,  -- e.g. 'udemy-transcript-downloader'
-  event         TEXT    NOT NULL,  -- e.g. 'active', 'download_started'
-  version       TEXT    NOT NULL,  -- extension version
-  browser       TEXT    NOT NULL,  -- chrome | edge | brave | opera | firefox | other
-  browser_major INTEGER,           -- major version only
-  os            TEXT    NOT NULL,  -- runtime.getPlatformInfo().os
-  install_type  TEXT,              -- normal | development | sideload | admin | other
-  ui_lang       TEXT,              -- primary language subtag only: 'en', not 'en-GB'
-  props         TEXT               -- JSON object, event-specific, flat
-);
-CREATE INDEX events_app_event_ts ON events (app, event, ts);
-```
-
-Example queries:
-
-```sql
--- Real daily active users of one extension, excluding unpacked/dev installs
-SELECT date(ts / 1000, 'unixepoch') AS day, COUNT(*)
-FROM events
-WHERE app = 'udemy-transcript-downloader' AND event = 'active'
-  AND install_type = 'normal'
-GROUP BY day;
-
--- Caption languages chosen
-SELECT json_extract(props, '$.caption_lang') AS lang, COUNT(*)
-FROM events
-WHERE app = 'udemy-transcript-downloader' AND event = 'download_started'
-GROUP BY lang;
-
--- Which events exist, per app
-SELECT app, event, COUNT(*) FROM events GROUP BY app, event ORDER BY app, event;
-```
-
-Why each column exists:
-
-| Column | Question it answers |
-| --- | --- |
-| `ts` | When; trends, before/after a release, time between related events |
-| `version` | Did a release break or fix something; how fast people update |
-| `browser` | The Chrome build also runs on Edge, Brave and Opera; Edge has its own store |
-| `browser_major` | Which `strict_min_version` is safe; when old-version workarounds can go |
-| `os` | Platform-specific bugs (e.g. Windows filename rules) |
-| `install_type` | Separates real store installs from my own dev and GitHub manual installs |
-| `ui_lang` | Whether translating the UI is worth it |
-
-## 5. Wire format and Worker validation
-
-Request body (`POST /e`, `Content-Type: application/json`):
+One event per request, `Content-Type: application/json`, body up to 4 KB:
 
 ```json
 {
-  "app": "udemy-transcript-downloader",
-  "event": "download_started",
-  "version": "0.3.0",
-  "browser": "chrome",
-  "browser_major": 141,
-  "os": "win",
+  "app": "udemy-transcript",
+  "app_version": "0.3.0",
+  "install_id": "7b0c2f0e-5a53-4a4e-9f0c-0d5f0f6c1a11",
+  "installed_on": "2026-12-22",
   "install_type": "normal",
-  "ui_lang": "en",
-  "props": { "caption_lang": "en", "lectures": "51-200" }
+  "browser": "firefox",
+  "browser_version": 146,
+  "os": "linux",
+  "ui_language": "en-US",
+  "share_country": true,
+  "event": "download_finished",
+  "props": {
+    "download_id": "f3c1a9d2-3c0b-4b57-8a43-5b1f2d8e7c90",
+    "language": "de",
+    "result": "no_transcripts"
+  }
 }
 ```
 
-The Worker validates only the **generic envelope**, so adding an event to an
-extension never requires redeploying the Worker. Event-specific correctness is
-enforced by TypeScript types in each extension (§6).
-
 | Field | Rule |
 | --- | --- |
-| body | ≤ 2 KB, valid JSON object |
-| `app` | in the Worker's `KNOWN_APPS` list (config var) |
-| `event` | `^[a-z][a-z0-9_]{0,39}$` |
-| `version` | ≤ 20 chars, `^[0-9A-Za-z.+-]+$` |
-| `browser`, `os`, `install_type` | in their fixed sets; unknown → `other` |
-| `browser_major` | integer 1–999 or absent |
-| `ui_lang` | `^[a-z]{2,3}$` or absent |
-| `props` | flat object, ≤ 10 keys, keys `^[a-z][a-z0-9_]{0,29}$`, values: string ≤ 40 chars, finite number, or boolean |
+| `app` | an app defined in the Worker (§5) |
+| `app_version` | `^[0-9A-Za-z.+-]{1,20}$` |
+| `install_id` | UUID v4 |
+| `installed_on` | `YYYY-MM-DD`, optional |
+| `install_type` | `normal`, `development`, `sideload`, `admin`, `other` |
+| `browser` | `chrome`, `edge`, `brave`, `opera`, `vivaldi`, `firefox`, `other` |
+| `browser_version` | major version, integer 1 to 9999, optional |
+| `os` | `win`, `mac`, `linux`, `android`, `cros`, `other` |
+| `ui_language` | language tag such as `en` or `pt-BR`, up to 20 characters, optional |
+| `share_country` | boolean, default `false`. The Worker stores the country only when `true` |
+| `event` | an event defined for that app, or a common event (§5) |
+| `props` | object matching that event's schema, default `{}` |
 
-Responses: `204` on success, `400` on invalid input, `204` with the event
-dropped if D1 refuses (e.g. free-tier daily limit hit).
+- For `install_type`, `browser` and `os`, an unknown value becomes `other`.
+- Unknown apps, unknown events and invalid values are rejected with `400`.
+- **Unknown fields are dropped, not rejected**, both at the top level and in `props`. A field
+  sent by mistake never reaches the database, and the rest of the event still counts.
+- `props` values may arrive as strings (`"12"`, `"true"`), because WXT's analytics module only
+  allows strings. Schemas convert them to the right type before saving.
+- The Worker adds `received_at` and `country` (`request.cf.country`). Client clocks aren't trusted.
 
-The Worker:
+Responses: `204` saved, `400` invalid, `413` too large, `429` rate-limited, `503` database
+unavailable. Clients ignore all of them: no retries and no queue, a lost event is acceptable.
 
-- Sets `ts` itself. Client clocks are not trusted; since events are sent
-  immediately, receipt time is close enough to event time.
-- Never stores or logs the IP address or the `Origin` header. **Trap:** in
-  Firefox, an extension's origin is `moz-extension://<uuid>` with a random UUID
-  per installation, so the `Origin` header is effectively an install ID.
-- Answers CORS with `Access-Control-Allow-Origin: *`. Extension origins can't
-  be allowlisted (Firefox's are random per install), and the data is
-  write-only, so a wildcard is safe. Because of this, extensions need no extra
-  host permission.
-- Rate limiting is deferred; add Cloudflare's rate-limiting binding if spam
-  appears.
+### `DELETE /v1/installs/<install_id>`
 
-D1 free plan (checked 2026-11-24, Cloudflare pricing page updated 2026-10-30):
-100,000 rows written/day, 5 million rows read/day, 5 GB storage. Since
-2026-09-01, exceeding a daily limit makes queries fail until 00:00 UTC. The
-index costs one extra written row per insert, so the effective budget is about
-50,000 events/day: far above expected volume.
+Deletes every event with that install ID, in every app. Returns `204` when done, including when
+nothing matched, and `503` if the delete failed. **It must never report success on failure:** the
+client forgets its ID on `204`, after which nobody can request the deletion again.
 
-## 6. Client library
+Knowing the random ID is the authorization. The API never returns stored data.
 
-No dependency on WXT. It takes the `browser` object as a parameter, so
-extensions on different WXT versions (currently 0.20 and 0.21) can share it.
+### Both routes
 
-Sketch (names provisional):
+- CORS allows any origin (`*`): Firefox origins are random per install, so there is no list to
+  allow, and nothing can be read back. JSON bodies and `DELETE` both trigger a preflight.
+  Extensions therefore need no host permission for this domain.
+- Rate-limited with Cloudflare's binding, keyed by IP. The IP is used only for that call.
 
-```ts
-// In each extension: the event catalog is a type
-type Events = {
-  download_started: { caption_lang: string; lectures: '1-50' | '51-200' | '200+' };
-  paused: Record<string, never>;
-  // ...
-};
+## 4. Database (D1)
 
-// background.ts
-const telemetry = createTelemetryBackground({
-  browser,
-  app: 'udemy-transcript-downloader',
-  endpoint: 'https://<worker>/e',
-  build: import.meta.env.BROWSER,     // 'chrome' | 'firefox'
-  enabled: !import.meta.env.DEV,      // dev builds send nothing...
-  // endpointOverride: 'http://localhost:8787/e',  // ...unless pointed at `wrangler dev`
-});
-telemetry.listen();
+One table for all apps. **A field that makes sense for every extension is a column; anything
+else goes in `props`.**
 
-// popup / content script
-const track = createTracker<Events>(browser);
-track('download_started', { caption_lang: 'en', lectures: '51-200' });
+```sql
+CREATE TABLE events (
+  id              INTEGER PRIMARY KEY,
+  received_at     INTEGER NOT NULL,            -- unix ms, set by the Worker
+  app             TEXT    NOT NULL,
+  event           TEXT    NOT NULL,
+  install_id      TEXT,                        -- NULL once unlinked (§6)
+  app_version     TEXT    NOT NULL,
+  installed_on    TEXT,                        -- NULL once unlinked (§6)
+  install_type    TEXT    NOT NULL,
+  browser         TEXT    NOT NULL,
+  browser_version INTEGER,
+  os              TEXT    NOT NULL,
+  ui_language     TEXT,
+  country         TEXT,                        -- two letters, NULL if not shared
+  props           TEXT    NOT NULL DEFAULT '{}'
+);
+CREATE INDEX events_app_event_time ON events (app, event, received_at);
+CREATE INDEX events_install_time   ON events (install_id, received_at);
+
+CREATE TABLE monthly_totals (
+  month  TEXT    NOT NULL,                     -- '2026-12'
+  app    TEXT    NOT NULL,
+  metric TEXT    NOT NULL,                     -- 'active_installs', ...
+  value  INTEGER NOT NULL,
+  PRIMARY KEY (month, app, metric)
+);
 ```
 
-The background handler:
+Query `props` with SQLite's JSON operators, and hide them behind a view per app:
 
-1. Drops the event if consent is missing (§7) or telemetry is disabled.
-2. Adds the common fields: `app`, `version` (`runtime.getManifest()`),
-   `browser` + `browser_major` (`navigator.userAgentData.brands` on Chromium,
-   `runtime.getBrowserInfo()` on Firefox), `os` (`runtime.getPlatformInfo()`),
-   `install_type` (`management.getSelf()`), `ui_lang` (`navigator.language`,
-   primary subtag). These are computed once per background lifetime.
-3. Sends `active` first if none was sent today (UTC date kept in
-   `storage.local`), then the event.
-4. `fetch` with `keepalive: true`; errors are swallowed.
+```sql
+SELECT props ->> '$.result' AS result, COUNT(*) AS downloads
+FROM events
+WHERE app = 'udemy-transcript' AND event = 'download_finished'
+GROUP BY result;
+```
 
-### Built-in events
+A `props` field that is queried often can become an indexed generated column later, without
+touching any client. Keep useful queries as `.sql` files in `queries/`.
 
-Sent by the library, with the same meaning in every app, so apps can be
-compared:
+Free-plan budget: 100,000 rows written a day, and each index adds a written row, so roughly
+33,000 events a day. Worker requests are also capped at 100,000 a day **across the whole
+Cloudflare account**, so a flood here could affect my other free Workers.
+
+## 5. Events
+
+Each app has one file in the Worker, `src/apps/<app>.ts`, listing its events and their `props`
+as Zod schemas.
+
+**Changing them.** Old extension versions keep sending old data, so:
+
+- Deploy the Worker before releasing the extension version that needs it.
+- Only add optional fields. Never rename one or change its meaning; add a new one instead.
+
+### Common events (every app)
 
 | Event | When | Props |
 | --- | --- | --- |
-| `active` | At most once per UTC day, before the first tracked event of that day | app may attach a snapshot via a callback (e.g. `saved_courses` bucket) |
-| `installed` | `runtime.onInstalled`, reason `install` | none |
-| `updated` | `runtime.onInstalled`, reason `update` | `previous_version` |
+| `sharing_enabled` | once, when the user clicks Share | none |
 
-Note: with opt-in consent, `installed` is usually lost on Chrome because the
-user hasn't consented yet at install time. On Firefox, consent is given in the
-install dialog, so it's kept.
+It is the baseline: without it, someone who agrees but never opens the extension is invisible.
 
-## 7. Consent
+### `udemy-transcript`
 
-| Browser | Mechanism |
+| Event | When | Props |
+| --- | --- | --- |
+| `popup_opened` | the popup has worked out the current page | `page_state` |
+| `download_started` | once per Start, when the curriculum has loaded or failed to load | `download_id`, `language`, `lectures` (optional) |
+| `download_finished` | each time the download loop ends, except by pausing | `download_id`, `language`, `result`, `error_kind` (optional), `failed_share`, `no_transcript_share`, `duration` |
+| `feature_used` | the button is clicked | `feature` |
+
+| Prop | Values |
 | --- | --- |
-| Firefox ≥ 140 desktop / ≥ 142 Android | Built-in data-collection consent. Manifest declares `data_collection_permissions: { required: ['none'], optional: ['technicalAndInteraction'] }`. The user toggles it in the install dialog; an extension can ask again with `permissions.request()` from a user action. Consent is read from `permissions.getAll()` (`data_collection` key). |
-| Older Firefox | No `data_collection` key in `permissions.getAll()` → treated as no consent. Telemetry is simply off, so no custom consent screen is needed. |
-| Chrome / Chromium | A boolean in `storage.local`, toggled in the extension's UI. Default depends on the opt-in/opt-out decision (§10). |
+| `page_state` | `ready`, `not_course_player`, `needs_reload` |
+| `download_id` | random UUID created on Start and kept through pause, resume and retry. Never derived from the course ID |
+| `language` | caption language code, `^[a-z]{2,3}$` |
+| `lectures` | `1-50`, `51-200`, `201+` |
+| `result` | `ok`: every lecture has a transcript. `partial`: some do. `no_transcripts`: finished, but none do. `error`: stopped early |
+| `error_kind` | `network`, `http_401_403`, `http_404`, `http_429`, `http_5xx`, `http_other`, `course_id_missing`, `curriculum_shape`, `captions_shape`, `storage`, `other`. The most common one if lectures failed for several reasons |
+| `failed_share`, `no_transcript_share` | `0`, `1-49`, `50-99`, `100` (percent of lectures); optional when `result` is `error` |
+| `duration` | `<1m`, `1-5m`, `5-15m`, `15m+`, for this run of the loop |
+| `feature` | `pause`, `resume`, `retry_failed`, `save_zip`, `delete_course`, `help` |
 
-Policy facts (Mozilla docs read 2026-11-23; Extension Workshop pages were read
-as summaries, MDN verbatim):
+- The extension itself marks a download `completed` even if every lecture failed or had no
+  transcript, so `result` must be computed from the lectures, not copied from that status.
+- Retrying ends the loop again, so one `download_id` can have several `download_finished` events.
+  Use the latest one per download when measuring success.
 
-- `technicalAndInteraction` covers usage metrics and can only be `optional`,
-  never `required`.
-- New AMO submissions since 2025-11-03 must use the built-in consent system.
-- Listings must say what data is collected and sent.
+## 6. Retention
 
-Each extension's README and store listing get a short disclosure, e.g.:
+- **Events are kept permanently.**
+- **They stay linked to an install for as long as it is active.** After 12 months without any
+  event from that install, a daily job unlinks its events: `install_id` and `installed_on` become
+  `NULL`, and `download_id` is removed from `props`.
+- **Turning sharing off** only stops new events. The old ones are unlinked by the same rule.
+- **"Delete my data"** deletes them immediately (§3).
 
-> With your permission, the extension sends anonymous usage events (which
-> features are used, extension and browser version, OS, UI language) to help
-> decide what to improve. No account, course, page, or personal information is
-> sent, and no identifier links events to you. You can turn this off at any
-> time in [where].
+Why unlink: uninstalling erases the extension's copy of the ID, so that person can no longer ask
+for deletion. `installed_on` goes too, because with country and system it can single someone out.
 
-## 8. Responsibilities
+Unique installs can't be counted in unlinked events, so the job also saves each finished month's
+totals to `monthly_totals`: `active_installs` for every app, plus `first_downloads` (installs
+whose first download with a transcript was that month) for `udemy-transcript`.
 
-| This repo | Each extension |
-| --- | --- |
-| Client library: `track`, background handler, consent check, built-in events | Its event catalog (a TypeScript type) |
-| Worker + D1 migrations | `track()` calls at its interaction sites |
-| Envelope validation | Consent toggle placement in its UI |
-| | Manifest `data_collection_permissions` entry and `strict_min_version` |
-| | README/store privacy disclosure, changelog entry |
-| | Adding its `app` to the Worker's `KNOWN_APPS` |
+The job must be safe to run twice and must work in batches, because updates count toward the
+daily write limit.
 
-## 9. Repository layout and distribution
+## 7. Pages
+
+Static HTML and CSS in `public/`, served before the Worker code runs. No scripts, and no analytics
+on the pages themselves.
+
+- `/`: what this is, who runs it, which extensions use it, and the rules above in plain words.
+- `/privacy/udemy-transcript`: every field collected and why, who can see it, retention, how to
+  turn it off and delete data, contact, date of last change. It must include the statement that the
+  use of data complies with the Chrome Web Store's Limited Use requirements (§11).
+
+Both must be live before an extension that links to them is released.
+
+## 8. Worker stack
+
+- Strict TypeScript, Bun for packages and scripts, Biome and Lefthook.
+- Cloudflare's `cf` CLI with `cloudflare.config.ts`, which Cloudflare recommends for new projects.
+- Runtime dependencies: Hono (routes, CORS, body limit, errors) and Zod (validation). Nothing else.
+- Plain SQL with `.sql` migrations. No ORM: there are only a few queries, and analysis is SQL anyway.
+- Cron Trigger for the retention job, rate-limiting binding, static assets.
+- Vitest with Cloudflare's plugin, running the real queries against a local D1. Use the Vitest
+  version `cf init` sets up; the newest one may not be supported yet.
+- **Invocation logs off** (`invocationLogs: false`). They are on by default and record request
+  details, including the URL, which contains the install ID on `DELETE`. Never log request bodies.
 
 ```
-ext-telemetry/
+extension-analytics/
   design.md
-  package.json      client library (root package)
+  cloudflare.config.ts
+  migrations/        SQL migrations
+  public/            landing and privacy pages
+  queries/           saved analysis SQL
   src/
-  worker/           Cloudflare Worker: own package.json, wrangler config, migrations/
+    index.ts         routes and the scheduled job
+    common.ts        schema of the general fields and common events
+    apps/udemy-transcript.ts
+  test/
 ```
 
-Extensions install the library as a git dependency pinned to a tag
-(`github:<owner>/ext-telemetry#v0.1.0`). No npm publishing.
+## 9. Client (each extension)
 
-Rollout: build the library and Worker, integrate into
-udemy-transcript-downloader only, adjust the API from real use, then add the
-other extensions.
+- `@wxt-dev/analytics` provides `track()`, message passing to the background, and the on/off flag.
+  A small custom provider builds the request in §3. It is the same file in every extension; only
+  the app name differs.
+- Traps in the WXT module (read in its source, 0.5.9):
+  - It attaches the page URL and title to every event. The provider must not send them.
+  - It creates **and stores** a user ID when the background starts, even while analytics is off.
+    Override its `userId` storage so that no ID is saved before Share.
+  - `autoTrack()` sends element text and links. Don't use it.
+- **Consent** is one question with two equal buttons, Share and No thanks, on a page in its own tab.
+  New users see it on the welcome page; after an update, the page opens once for users who haven't
+  answered. Not in the popup: it is easy to miss.
+- **Firefox 140+ (Android 142+)**: declare `required: ["none"]`,
+  `optional: ["technicalAndInteraction", "locationInfo"]`. Share calls `permissions.request()` for
+  both, directly from the click. Users can change either later in `about:addons`, so check
+  `permissions.getAll()` before each send: without `technicalAndInteraction` send nothing, without
+  `locationInfo` send `share_country: false`.
+- **Older Firefox** (no `data_collection` key in `permissions.getAll()`): analytics stays off.
+- **Controls**: a "Share usage reports" switch, and a separate "Delete my data" button that also
+  works while sharing is off. Deleting turns sharing off, calls `DELETE`, and forgets the ID only on
+  `204`. Sharing again later creates a new ID.
+- `install_type` comes from `management.getSelf()`, which needs no permission. `development` covers
+  both GitHub users who load the unpacked ZIP and my own testing.
+- Development builds send nothing. A failed or slow request must never affect the extension.
 
-## 10. Decisions
+Consent text for udemy-transcript-downloader:
 
-Recorded with their reasons so they aren't re-argued.
+> Help improve this extension? If you agree, it sends the developer usage and error reports with a
+> random ID, your country, browser, system and language. It never sends course names or your Udemy
+> account. You can turn this off or delete your data anytime.
+
+## 10. Building the Worker
+
+1. Read the current docs for `cf`, Hono 5 and Cloudflare's Vitest plugin. The choices in §8 were
+   checked on 2026-12-22, but no code has been tried.
+2. Scaffold the project, with invocation logs off from the start.
+3. Migrations, then `POST /v1/events`, then `DELETE /v1/installs/<id>`, then the retention job, then
+   the pages.
+4. Tests must cover at least: each valid event; unknown app, event and value; unlisted fields never
+   stored; string props converted; country stored only with `share_country`; oversized body;
+   preflight for both routes; delete removes only that install; a failed delete returns `503`;
+   unlinking at 12 months and not before; running the job twice.
+5. Run everything locally. **Ask the owner before** creating the D1 database, deploying, adding the
+   domain, or creating a GitHub repository. The owner logs in to Cloudflare.
+6. After deployment: send test events, check they are stored correctly, check that no IP, origin or
+   install ID appears in the logs, then delete the test events.
+
+## 11. Store policies
+
+Read in full text on 2026-12-22. Not legal advice.
+
+**[Chrome](https://developer.chrome.com/docs/webstore/program-policies/policies)**
+
+- Needs prominent disclosure and affirmative consent inside the extension; the store listing or a
+  privacy policy alone isn't enough. This rules out opt-out.
+- Data must be necessary for the single purpose, "including related operational purposes, such as
+  maintaining, securing, or measuring the performance and reliability". Reliability events fit
+  clearly. Country and feature use are more open to a reviewer's judgment.
+- Humans may not read user data unless the user explicitly consents to that specific data, or it is
+  aggregated and anonymized for internal use. Hence rule 7 in §2, and "sends the developer" in the
+  consent text.
+- Web browsing activity may not be collected for analytics. Keep `page_state` coarse: never which
+  site or page the user was on.
+- The privacy policy must cover persistent identifiers and server logs, and state Limited Use
+  compliance. A policy URL becomes required for every submission after a four-week transition
+  that Google plans to start in January 2027.
+
+**[Mozilla](https://extensionworkshop.com/documentation/publish/add-on-policies/)**
+
+- `technicalAndInteraction` covers usage and error data and can't be required. `locationInfo` lists
+  "region" as an example, so country is treated as personal data and needs opt-in.
+- Data from private browsing must not be stored.
+
+## 12. Decisions
 
 | Decision | Reason |
 | --- | --- |
-| Own backend (Worker + D1), not Google Analytics or PostHog | GA is built for websites and is overkill; MV3 forbids remotely hosted code, ruling out drop-in scripts. Own backend means full control over what's stored and a one-sentence privacy policy. |
-| Store "active users" not used as a usage signal | They count installed copies, not use (see §1). |
-| One `events` table with an `app` column | A table per event or per extension means a migration for every addition. A database per extension adds setup and hits the free plan's 10-database cap. Event names are scoped by `app`; every query filters by it. |
-| No event lookup table | Would require registering events before sending: brings back Worker-deploy coupling for no gain. |
-| Worker checks the envelope only | Adding an event never needs a Worker deploy. Cost: a well-formed fake event can't be rejected. Acceptable for personal analytics. |
-| Append-only, no updated rows | Updating a row needs an identity to find it. State snapshots ride on `active` instead. |
-| No install/session ID | Only retention would need it; not worth turning anonymous counts into per-install histories. |
-| **Exact timestamp (`ts`)** | Owner's choice over day granularity: more useful for analysis, costs little. Trade-off accepted: in a small user base, events seconds apart with the same browser/OS/language/version can be guessed to come from one person. Mitigated by having no IDs, no IP, and the primary language subtag only. |
-| No demographics, no country | No decision depends on them; country would also move Firefox's declaration into personal data (`locationInfo`). Country can be added later, derived server-side, if translation becomes a question. |
-| Library independent of WXT | Extensions are on different WXT versions. |
+| Own Worker and D1, not PostHog or similar | Full control, permanent data, one place for all my extensions. PostHog's free plan keeps one year. Switching later means changing the provider or forwarding from the Worker. |
+| One `events` table, details in `props` | A table per event or per app needs a migration for every addition. |
+| Opt-in | Required by Chrome's policy, and easier to stand behind. |
+| `workers.dev` not used | My own domain can move to another provider; a `workers.dev` address can't. |
+| Literal name | People meet it in a consent prompt or a network log. It should explain itself. |
 
-## 11. Open decisions
+Changed from the 2026-11-24 draft:
 
-1. **What counts as `active`**: any tracked event (current design), or only
-   events that represent real use (e.g. starting a download, not just opening
-   the popup)? Could be a per-app list of "activating" events.
-2. **Chrome: opt-in or opt-out.** Opt-out gives much more complete data; opt-in
-   matches the "sends nothing without consent" stance and Firefox.
-3. **Repository name** (`ext-telemetry` is a placeholder).
-4. **Firefox `strict_min_version`**: require 140/142, or rely on telemetry being
-   off on older versions (current design).
+| Then | Now | Why |
+| --- | --- | --- |
+| No install ID | Random install ID, created on Share | Needed to count real users, see who returns, and tell one person's 50 errors from 50 people's. Cost: the data is no longer anonymous, so §6 and deletion exist. |
+| No country | Country, added by the Worker | Helps decide which languages to support. Cost: `locationInfo` on Firefox. |
+| Worker checks only the general fields | Worker checks every event and its props | Mistakes can't store private data, and `props` stays clean. Cost: a new event needs a Worker deploy first. |
+| Shared client library, no WXT dependency | `@wxt-dev/analytics` and one copied provider file | Less to maintain. It supports WXT 0.20 and later, which covers my extensions. |
+| Daily `active` event | Dropped | The install ID gives active users per day or month directly. |
+| Chrome opt-in or opt-out undecided | Opt-in | See above. |
 
-## 12. To verify before implementing
+## 13. Open questions
 
-- [ ] Firefox Add-on Policies taking effect 2026-12-01 (preview not yet read).
-- [ ] Whether the `technicalAndInteraction` toggle in Firefox's install dialog
-      starts on or off.
-- [ ] Exact argument shape of `permissions.request()` for data collection.
-- [ ] Chrome Web Store policy for usage analytics: opt-in vs opt-out, privacy
-      practices form, privacy policy URL requirement.
-- [ ] Whether Workers Logs / observability record client IPs or headers, and
-      how to turn that off for this Worker.
-- [ ] Whether Firefox sends `Origin: moz-extension://<uuid>` on these requests
-      (must not be logged either way).
-- [ ] `management.getSelf()` works without the `management` permission in
-      Chrome and Firefox.
-- [ ] What `navigator.userAgentData.brands` reports in Brave and Opera (Brave
-      may report plain Chromium).
-- [ ] Bun support for git dependencies pinned to a tag.
-
-## Appendix A: first integration (udemy-transcript-downloader)
-
-Prerequisite, in that repo and independent of telemetry: response-shape checks
-in `src/utils/udemy-api.ts`. Today a changed API response silently becomes "no
-captions" for every lecture, so breakage would look like success. Checking the
-response envelope (`_class`, `asset._class`, `asset.id`, as seen in
-`test/fixtures/`) and throwing errors with a fixed code makes `error_kind`
-meaningful.
-
-Event catalog (draft):
-
-| Event | Props |
-| --- | --- |
-| `download_started` | `caption_lang`, `lectures` bucket (`1-50`, `51-200`, `200+`) |
-| `download_completed` | `duration` bucket (`<1m`, `1-5m`, `5m+`), `no_transcript` share bucket (`0%`, `<50%`, `50-99%`, `100%`) |
-| `download_failed` | `error_kind`: `network`, `http_4xx_auth`, `http_404`, `http_429`, `http_5xx`, `course_id_dom`, `curriculum_shape`, `captions_shape`, `vtt_parse` |
-| `language_changed` | `caption_lang` |
-| `paused` | none |
-| `resumed` | `after_restart` (boolean) |
-| `retry_failed` | none |
-| `zip_resaved` | none |
-| `course_deleted` | none |
-| `help_opened` | none |
-| `welcome_viewed` | none |
-| `active` snapshot | `saved_courses` bucket (`0`, `1-5`, `6+`) |
-
-A sudden rise in `no_transcript = 100%` across users is the fallback signal for
-API changes that the shape checks don't catch.
+- [ ] Which Firefox category a random install ID belongs to. `personallyIdentifyingInfo` lists "ID
+      numbers" but describes real-world ones, and random IDs aren't mentioned. Ask Mozilla before
+      submitting. Until then, describe the ID plainly in the consent text and the listing.
+- [ ] Whether `installType` is `development` for a temporary add-on in Firefox.
+- [ ] What the WXT module reports as `browser` in Brave, Opera and Vivaldi.
+- [ ] How each browser exposes private windows to the popup and content script (rule 5 in §2).
+- [ ] The rate limit: start generous, then adjust from real traffic.
