@@ -28,7 +28,7 @@ Non-goals: marketing attribution, a dashboard (SQL is enough for now), public st
 ## 2. Data rules
 
 1. **Consent first.** Nothing is sent, and no install ID is created, before the user clicks
-   Share. Declining is never reported.
+   **Send reports**. Declining, or closing the question unanswered, is never reported.
 2. **No content from the sites an extension works on**: no URLs, titles, site IDs or text.
    For Udemy: no course or lecture names or IDs, nothing from the account.
 3. **No free text.** Values come from fixed lists or ranges. No raw errors or stack traces.
@@ -176,7 +176,7 @@ as Zod schemas.
 
 | Event | When | Props |
 | --- | --- | --- |
-| `sharing_enabled` | once, when the user clicks Share | none |
+| `reports_enabled` | once, when the user clicks Send reports | none |
 
 It is the baseline: without it, someone who agrees but never opens the extension is invisible.
 
@@ -212,7 +212,7 @@ It is the baseline: without it, someone who agrees but never opens the extension
 - **They stay linked to an install for as long as it is active.** After 12 months without any
   event from that install, a daily job unlinks its events: `install_id` and `installed_on` become
   `NULL`, and `download_id` is removed from `props`.
-- **Turning sharing off** only stops new events. The old ones are unlinked by the same rule.
+- **Turning reports off** only stops new events. The old ones are unlinked by the same rule.
 - **"Delete my data"** deletes them immediately (§3).
 
 Why unlink: uninstalling erases the extension's copy of the ID, so that person can no longer ask
@@ -271,20 +271,21 @@ extension-analytics/
 - Traps in the WXT module (read in its source, 0.5.9):
   - It attaches the page URL and title to every event. The provider must not send them.
   - It creates **and stores** a user ID when the background starts, even while analytics is off.
-    Override its `userId` storage so that no ID is saved before Share.
+    Override its `userId` storage so that no ID is saved before the user agrees.
   - `autoTrack()` sends element text and links. Don't use it.
-- **Consent** is one question with two equal buttons, Share and No thanks, on a page in its own tab.
+- **Consent** is one question with two equal buttons, **Send reports** and **No thanks**, on a page in its
+  own tab. Not "Share": in a tool that downloads course content, that reads as sharing the content.
   New users see it on the welcome page; after an update, the page opens once for users who haven't
   answered. Not in the popup: it is easy to miss.
 - **Firefox 140+ (Android 142+)**: declare `required: ["none"]`,
-  `optional: ["technicalAndInteraction", "locationInfo"]`. Share calls `permissions.request()` for
+  `optional: ["technicalAndInteraction", "locationInfo"]`. Send reports calls `permissions.request()` for
   both, directly from the click. Users can change either later in `about:addons`, so check
   `permissions.getAll()` before each send: without `technicalAndInteraction` send nothing, without
   `locationInfo` send `share_country: false`.
 - **Older Firefox** (no `data_collection` key in `permissions.getAll()`): analytics stays off.
-- **Controls**: a "Share usage reports" switch, and a separate "Delete my data" button that also
-  works while sharing is off. Deleting turns sharing off, calls `DELETE`, and forgets the ID only on
-  `204`. Sharing again later creates a new ID.
+- **Controls**: a "Send usage reports" switch, and a separate "Delete my data" button that also
+  works while reports are off. Deleting turns reports off, calls `DELETE`, and forgets the ID only on
+  `204`. Turning reports on again later creates a new ID.
 - `install_type` comes from `management.getSelf()`, which needs no permission. `development` covers
   both GitHub users who load the unpacked ZIP and my own testing.
 - Development builds send nothing. A failed or slow request must never affect the extension.
@@ -351,7 +352,7 @@ Changed from the 2026-11-24 draft:
 
 | Then | Now | Why |
 | --- | --- | --- |
-| No install ID | Random install ID, created on Share | Needed to count real users, see who returns, and tell one person's 50 errors from 50 people's. Cost: the data is no longer anonymous, so §6 and deletion exist. |
+| No install ID | Random install ID, created only after consent | Needed to count real users, see who returns, and tell one person's 50 errors from 50 people's. Cost: the data is no longer anonymous, so §6 and deletion exist. |
 | No country | Country, added by the Worker | Helps decide which languages to support. Cost: `locationInfo` on Firefox. |
 | Worker checks only the general fields | Worker checks every event and its props | Mistakes can't store private data, and `props` stays clean. Cost: a new event needs a Worker deploy first. |
 | Shared client library, no WXT dependency | `@wxt-dev/analytics` and one copied provider file | Less to maintain. It supports WXT 0.20 and later, which covers my extensions. |
