@@ -3,12 +3,26 @@ import { type EventSchemas, uuidV4 } from '../common.ts';
 
 const language = z.string().regex(/^[a-z]{2,3}$/);
 const shareOfLectures = z.enum(['0', '1-49', '50-99', '100']);
+const errorKind = z.enum([
+	'network',
+	'http_401_403',
+	'http_404',
+	'http_429',
+	'http_5xx',
+	'http_other',
+	'course_id_missing',
+	'curriculum_shape',
+	'captions_shape',
+	'storage',
+	'other',
+]);
 
 /** What each event and value means is in design.md §5. */
 export const udemyTranscriptEvents = {
 	popup_opened: z.object({
 		page_state: z.enum(['ready', 'not_course_player', 'needs_reload', 'course_id_missing']),
 	}),
+	languages_failed: z.object({ error_kind: errorKind }),
 	download_started: z.object({
 		download_id: uuidV4,
 		language,
@@ -19,21 +33,7 @@ export const udemyTranscriptEvents = {
 			download_id: uuidV4,
 			language,
 			result: z.enum(['ok', 'partial', 'no_transcripts', 'error']),
-			error_kind: z
-				.enum([
-					'network',
-					'http_401_403',
-					'http_404',
-					'http_429',
-					'http_5xx',
-					'http_other',
-					'course_id_missing',
-					'curriculum_shape',
-					'captions_shape',
-					'storage',
-					'other',
-				])
-				.optional(),
+			error_kind: errorKind.optional(),
 			failed_share: shareOfLectures.optional(),
 			no_transcript_share: shareOfLectures.optional(),
 			duration: z.enum(['<1m', '1-5m', '5-15m', '15m+']),

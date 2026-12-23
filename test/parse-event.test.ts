@@ -17,6 +17,7 @@ describe('valid events', () => {
 		['consent_given', {}],
 		['popup_opened', { page_state: 'needs_reload' }],
 		['popup_opened', { page_state: 'course_id_missing' }],
+		['languages_failed', { error_kind: 'captions_shape' }],
 		['download_started', { download_id: DOWNLOAD_ID, language: 'en', lectures: '201+' }],
 		['download_started', { download_id: DOWNLOAD_ID, language: 'en' }],
 		['download_finished', finished],
@@ -61,6 +62,8 @@ describe('invalid events', () => {
 	it.each([
 		['popup_opened', { page_state: 'https://www.udemy.com/course/x' }],
 		['popup_opened', {}],
+		['languages_failed', {}],
+		['languages_failed', { error_kind: 'Failed to fetch https://www.udemy.com/x' }],
 		['download_started', { download_id: DOWNLOAD_ID, language: 'English' }],
 		['download_started', { download_id: 'course-1', language: 'en' }],
 		['download_finished', { ...finished, error_kind: 'TypeError: x is undefined' }],

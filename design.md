@@ -196,6 +196,7 @@ be reworded without making the name wrong.
 | Event | When | Props |
 | --- | --- | --- |
 | `popup_opened` | the popup has worked out the current page | `page_state` |
+| `languages_failed` | the course's caption languages could not be loaded for the popup's picker | `error_kind` |
 | `download_started` | once per Start, when the curriculum has loaded or failed to load | `download_id`, `language`, `lectures` (optional) |
 | `download_finished` | each time the download loop ends, except by pausing | `download_id`, `language`, `result`, `error_kind` (optional), `failed_share`, `no_transcript_share`, `duration` |
 | `feature_used` | the button is clicked | `feature` |
@@ -207,7 +208,7 @@ be reworded without making the name wrong.
 | `language` | caption language code, `^[a-z]{2,3}$` |
 | `lectures` | `1-50`, `51-200`, `201+` |
 | `result` | `ok`: every lecture has a transcript. `partial`: some do. `no_transcripts`: finished, but none do. `error`: stopped early |
-| `error_kind` | `network`, `http_401_403`, `http_404`, `http_429`, `http_5xx`, `http_other`, `course_id_missing`, `curriculum_shape`, `captions_shape`, `storage`, `other`. The most common one if lectures failed for several reasons |
+| `error_kind` | `network`, `http_401_403`, `http_404`, `http_429`, `http_5xx`, `http_other`, `course_id_missing`, `curriculum_shape`, `captions_shape`, `storage`, `other`. In `download_finished`, the most common one if lectures failed for several reasons |
 | `failed_share`, `no_transcript_share` | `0`, `1-49`, `50-99`, `100` (percent of lectures); optional when `result` is `error` |
 | `duration` | `<1m`, `1-5m`, `5-15m`, `15m+`, for this run of the loop |
 | `feature` | `pause`, `resume`, `retry_failed`, `save_zip`, `delete_course`, `help` |
@@ -219,6 +220,8 @@ be reworded without making the name wrong.
 - `course_id_missing` in `page_state` is how a change to Udemy's player page shows up: without a course ID
   there is no Start button, so no download can report it. A page that is still loading may send it too, so
   look for a rise, not for single events.
+- `languages_failed` can repeat for one course: each time the popup opens after a failure, it tries again.
+  Count installs, not events.
 
 ## 6. Retention
 
