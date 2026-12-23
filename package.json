@@ -3,6 +3,7 @@
 	"description": "Opt-in usage data from my browser extensions, stored by a Cloudflare Worker.",
 	"private": true,
 	"type": "module",
+	"packageManager": "bun@1.5.0",
 	"scripts": {
 		"dev": "cf dev",
 		"build": "cf build",
