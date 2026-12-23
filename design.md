@@ -202,7 +202,7 @@ be reworded without making the name wrong.
 
 | Prop | Values |
 | --- | --- |
-| `page_state` | `ready`, `not_course_player`, `needs_reload` |
+| `page_state` | `ready`, `not_course_player`, `needs_reload`, `course_id_missing`: the address is a course player's, but the page has no readable course ID |
 | `download_id` | random UUID created on Start and kept through pause, resume and retry. Never derived from the course ID |
 | `language` | caption language code, `^[a-z]{2,3}$` |
 | `lectures` | `1-50`, `51-200`, `201+` |
@@ -216,6 +216,9 @@ be reworded without making the name wrong.
   transcript, so `result` must be computed from the lectures, not copied from that status.
 - Retrying ends the loop again, so one `download_id` can have several `download_finished` events.
   Use the latest one per download when measuring success.
+- `course_id_missing` in `page_state` is how a change to Udemy's player page shows up: without a course ID
+  there is no Start button, so no download can report it. A page that is still loading may send it too, so
+  look for a rise, not for single events.
 
 ## 6. Retention
 

@@ -16,6 +16,7 @@ describe('valid events', () => {
 	it.each([
 		['consent_given', {}],
 		['popup_opened', { page_state: 'needs_reload' }],
+		['popup_opened', { page_state: 'course_id_missing' }],
 		['download_started', { download_id: DOWNLOAD_ID, language: 'en', lectures: '201+' }],
 		['download_started', { download_id: DOWNLOAD_ID, language: 'en' }],
 		['download_finished', finished],

@@ -7,7 +7,7 @@ const shareOfLectures = z.enum(['0', '1-49', '50-99', '100']);
 /** What each event and value means is in design.md §5. */
 export const udemyTranscriptEvents = {
 	popup_opened: z.object({
-		page_state: z.enum(['ready', 'not_course_player', 'needs_reload']),
+		page_state: z.enum(['ready', 'not_course_player', 'needs_reload', 'course_id_missing']),
 	}),
 	download_started: z.object({
 		download_id: uuidV4,
