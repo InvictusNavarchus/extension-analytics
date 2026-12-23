@@ -14,6 +14,7 @@ const errorKind = z.enum([
 	'curriculum_shape',
 	'captions_shape',
 	'storage',
+	'zip',
 	'other',
 ]);
 

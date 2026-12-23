@@ -22,6 +22,10 @@ describe('valid events', () => {
 		['download_started', { download_id: DOWNLOAD_ID, language: 'en' }],
 		['download_finished', finished],
 		['download_finished', { download_id: DOWNLOAD_ID, language: 'en', result: 'error', duration: '<1m' }],
+		[
+			'download_finished',
+			{ download_id: DOWNLOAD_ID, language: 'en', result: 'error', error_kind: 'zip', duration: '<1m' },
+		],
 		['feature_used', { feature: 'save_zip' }],
 	])('accepts %s %j', (event, props) => {
 		expect(parseEvent(eventBody({ event, props }))).toEqual(eventBody({ event, props }));

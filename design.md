@@ -208,7 +208,7 @@ be reworded without making the name wrong.
 | `language` | caption language code, `^[a-z]{2,3}$` |
 | `lectures` | `1-50`, `51-200`, `201+` |
 | `result` | `ok`: every lecture has a transcript. `partial`: some do. `no_transcripts`: finished, but none do. `error`: stopped early |
-| `error_kind` | `network`, `http_401_403`, `http_404`, `http_429`, `http_5xx`, `http_other`, `course_id_missing`, `curriculum_shape`, `captions_shape`, `storage`, `other`. In `download_finished`, the most common one if lectures failed for several reasons |
+| `error_kind` | `network`, `http_401_403`, `http_404`, `http_429`, `http_5xx`, `http_other`, `course_id_missing`, `curriculum_shape`, `captions_shape`, `storage`, `zip` (the ZIP file could not be built), `other`. In `download_finished`, the most common one if lectures failed for several reasons |
 | `failed_share`, `no_transcript_share` | `0`, `1-49`, `50-99`, `100` (percent of lectures); optional when `result` is `error` |
 | `duration` | `<1m`, `1-5m`, `5-15m`, `15m+`, for this run of the loop |
 | `feature` | `pause`, `resume`, `retry_failed`, `save_zip`, `delete_course`, `help` |
